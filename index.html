@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LG browser remote test</title>
+<style>
+  /* Plain CSS on purpose: older TV browsers lack variables and grid. */
+  html, body { margin: 0; padding: 0; background: #eef1f4; color: #14202b; font-family: Arial, Helvetica, sans-serif; }
+  body { padding: 2vh 5vw; font-size: 2.4vh; }
+  h1 { font-size: 3.2vh; margin: 0 0 1vh; }
+  p { margin: 0 0 1vh; }
+  table.grid { border-collapse: separate; border-spacing: 1.2vh; margin: 0 auto; }
+  .cell { width: 18vw; height: 9vh; text-align: center; font-size: 3.4vh; background: #fff; border: 0.6vh solid #b7c2cc; cursor: pointer; }
+  .cell.on { border-color: #b35c00; background: #ffd58a; color: #14202b; }
+  .cell.picked { font-weight: bold; text-decoration: underline; }
+  table.log { width: 100%; border-collapse: collapse; font-size: 2.1vh; }
+  .log th, .log td { text-align: left; padding: 0.3vh 1vw; border-bottom: 1px solid #b7c2cc; }
+  #status { font-weight: bold; }
+  #agent { font-size: 1.7vh; word-break: break-all; margin-top: 1vh; }
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme: dark; }
+    html, body { background: #101a24; color: #e8eef4; }
+    .cell { background: #1c2a38; border-color: #3d5063; }
+    .log th, .log td { border-color: #3d5063; }
+  }
+</style>
+</head>
+<body>
+<h1>TV remote test</h1>
+<p>Press arrows and OK, then point and click. Try Back last, since it may leave the page.</p>
+<table class="grid" id="grid"></table>
+<p id="status">Waiting for input</p>
+<table class="log">
+  <thead><tr><th>#</th><th>Event</th><th>key</th><th>code</th><th>keyCode</th><th>Detail</th></tr></thead>
+  <tbody id="log"></tbody>
+</table>
+<p id="agent"></p>
+
+<script>
+// Old-style JavaScript so that older TV browsers can run it.
+(function () {
+  var cells = [], row = 0, col = 0, count = 0, lastMove = 0;
+  var grid = document.getElementById('grid');
+  var log = document.getElementById('log');
+  var status = document.getElementById('status');
+  var names = { 13: 'OK', 37: 'Left', 38: 'Up', 39: 'Right', 40: 'Down', 461: 'Back (webOS)',
+                8: 'Backspace', 27: 'Escape', 403: 'Red', 404: 'Green', 405: 'Yellow', 406: 'Blue',
+                415: 'Play', 19: 'Pause', 413: 'Stop', 412: 'Rewind', 417: 'Fast forward' };
+
+  function addLog(type, key, code, keyCode, detail) {
+    var tr = document.createElement('tr');
+    var values = [++count, type, key, code, keyCode, detail];
+    for (var i = 0; i < values.length; i++) {
+      var td = document.createElement('td');
+      td.textContent = (values[i] === undefined || values[i] === '') ? '-' : values[i];
+      tr.appendChild(td);
+    }
+    log.insertBefore(tr, log.firstChild);
+    while (log.children.length > 8) log.removeChild(log.lastChild);
+  }
+
+  function highlight(r, c) {
+    cells[row * 3 + col].classList.remove('on');
+    row = r; col = c;
+    cells[row * 3 + col].classList.add('on');
+  }
+
+  function select(how) {
+    var cell = cells[row * 3 + col];
+    cell.classList.toggle('picked');
+    status.textContent = 'Selected box ' + cell.textContent + ' with ' + how;
+  }
+
+  function makeCell(tr, r, c) {
+    var td = document.createElement('td');
+    td.className = 'cell';
+    td.textContent = r * 3 + c + 1;
+    td.addEventListener('mouseover', function () { highlight(r, c); });
+    td.addEventListener('click', function () { highlight(r, c); select('cursor click'); });
+    tr.appendChild(td);
+    cells.push(td);
+  }
+
+  for (var r = 0; r < 3; r++) {
+    var tr = document.createElement('tr');
+    for (var c = 0; c < 3; c++) makeCell(tr, r, c);
+    grid.appendChild(tr);
+  }
+  highlight(0, 0);
+
+  function onKey(e) {
+    var k = e.keyCode;
+    addLog(e.type, e.key === ' ' ? 'Space' : e.key, e.code, k,
+           (names[k] || 'unknown') + (e.repeat ? ', repeat' : ''));
+    // Stop the browser from scrolling or navigating where it allows that.
+    if ((k >= 37 && k <= 40) || k === 13 || k === 461) e.preventDefault();
+    if (e.type !== 'keydown') return;
+    if (k === 37) highlight(row, Math.max(col - 1, 0));
+    if (k === 39) highlight(row, Math.min(col + 1, 2));
+    if (k === 38) highlight(Math.max(row - 1, 0), col);
+    if (k === 40) highlight(Math.min(row + 1, 2), col);
+    if (k === 13 && !e.repeat) select('OK key');
+  }
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('keyup', onKey);
+
+  function onMouse(e) {
+    // Limit movement entries so they do not bury the key presses.
+    if (e.type === 'mousemove') {
+      var now = new Date().getTime();
+      if (now - lastMove < 1000) return;
+      lastMove = now;
+    }
+    addLog(e.type, '', '', '', 'x ' + e.clientX + ', y ' + e.clientY + ', button ' + e.button);
+  }
+  ['mousedown', 'mouseup', 'click', 'mousemove'].forEach(function (type) {
+    document.addEventListener(type, onMouse, true);
+  });
+
+  document.addEventListener('wheel', function (e) {
+    addLog('wheel', '', '', '', 'deltaY ' + e.deltaY);
+  });
+  // LG fires this in apps when the Magic Remote pointer shows or hides; the browser may not.
+  document.addEventListener('cursorStateChange', function (e) {
+    addLog('cursorStateChange', '', '', '', 'visible: ' + (e.detail && e.detail.visibility));
+  });
+
+  document.getElementById('agent').textContent = 'Browser: ' + navigator.userAgent;
+})();
+</script>
+</body>
+</html>
